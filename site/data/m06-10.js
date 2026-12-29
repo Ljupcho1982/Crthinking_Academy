@@ -152,7 +152,7 @@ read:[
 ["TRL: DPO Trainer","https://huggingface.co/docs/trl/dpo_trainer","формат на парови"],
 ["TRL: GRPO Trainer","https://huggingface.co/docs/trl/grpo_trainer","reward функции"]
 ],
-vid:[["Deep Dive into LLMs like ChatGPT (Karpathy)","https://www.youtube.com/watch?v=7xTGNNLPyMI"],["DPO explained: Bradley-Terry, log probabilities, math (Umar Jamil)","https://www.youtube.com/watch?v=hvGa5Mba4c8"]],
+vid:[["Anthropic Researcher Explains How LLMs Are Built and Trained (Matthew Berman и Jeremy Berman, 2026): од 35:27 до 53:35: pre-training и post-training со демо на Qwen2 0.5B, chain of thought, RL со GRPO","https://www.youtube.com/watch?v=Sjdvu4nHfDk&t=2127s"],["Deep Dive into LLMs like ChatGPT (Karpathy)","https://www.youtube.com/watch?v=7xTGNNLPyMI"],["DPO explained: Bradley-Terry, log probabilities, math (Umar Jamil)","https://www.youtube.com/watch?v=hvGa5Mba4c8"]],
 q:[
 ["Што учи моделот главно во SFT?","Формат и однесување, а знаењето го носи од pretraining",["Ново знаење од нула","Само токенизација","Само позиции"],"Затоа SFT ретко сигурно додава ново знаење."],
 ["Што прави <code>assistant_only_loss=True</code>?","Loss само на токените од одговорот на асистентот",["Тренира само последниот слој","Ги брише user пораките","Користи само системски prompt"],"Моделот учи да одговара, не да ги повторува прашањата."],

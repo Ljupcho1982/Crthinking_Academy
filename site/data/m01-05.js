@@ -78,7 +78,7 @@ read:[
 ["The Matrix Calculus You Need For Deep Learning","https://explained.ai/matrix-calculus/","градиенти на матрици"],
 ["Dive into Deep Learning","https://d2l.ai/","додатокот за математика и оптимизација"]
 ],
-vid:[["Essence of linear algebra (3Blue1Brown, плејлиста)","https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab"]],
+vid:[["Anthropic Researcher Explains How LLMs Are Built and Trained (Matthew Berman и Jeremy Berman, 2026): од 2:13 до 11:37: невронска мрежа како параметри и функција на загуба","https://www.youtube.com/watch?v=Sjdvu4nHfDk&t=133s"],["Essence of linear algebra (3Blue1Brown, плејлиста)","https://www.youtube.com/playlist?list=PLZHQObOWTQDPD3MizzM2xVFitgF8hE_ab"]],
 q:[
 ["Колку параметри има LoRA со r = 8 на матрица 1024 × 4096 (d_out × d_in)?","40.960",["32.768","4.194.304","8.192"],"B е 1024×8, A е 8×4096: 8.192 + 32.768 = 40.960."],
 ["Колкав е најголемиот можен ранг на B·A, каде B е (d × r), а A е (r × d)?","r",["d","d·r","2r"],"Рангот на производ не е поголем од најмалиот внатрешен ранг."],
@@ -173,7 +173,7 @@ read:[
 ["Deep Learning Tuning Playbook (Google)","https://github.com/google-research/tuning_playbook","како систематски се бираат хиперпараметри"],
 ["Neural Networks: Zero to Hero","https://karpathy.ai/zero-to-hero.html","лекции 2 до 5, makemore"]
 ],
-vid:[["Building makemore Part 3: Activations & Gradients (Karpathy)","https://www.youtube.com/watch?v=P6sfmUTpUmc"],["Let's reproduce GPT-2 (124M) (Karpathy)","https://www.youtube.com/watch?v=l8pRSuU81PU"]],
+vid:[["Anthropic Researcher Explains How LLMs Are Built and Trained (Matthew Berman и Jeremy Berman, 2026): од 11:37 до 24:53: тренинг, backward во PyTorch и learning rate","https://www.youtube.com/watch?v=Sjdvu4nHfDk&t=697s"],["Building makemore Part 3: Activations & Gradients (Karpathy)","https://www.youtube.com/watch?v=P6sfmUTpUmc"],["Let's reproduce GPT-2 (124M) (Karpathy)","https://www.youtube.com/watch?v=l8pRSuU81PU"]],
 q:[
 ["Зошто loss се дели со accum_steps?","Без тоа собраните градиенти се accum_steps пати поголеми",["За да loss изгледа помал на графикот","За да се заштеди меморија","Тоа го бара AdamW"],"Градиентите се собираат низ backward повиците."],
 ["4 GPU, batch 4 по GPU, accumulation 2. Ефективен batch?","32",["16","8","4"],"4 × 4 × 2 = 32."],
@@ -219,7 +219,7 @@ read:[
 ["minbpe (Karpathy)","https://github.com/karpathy/minbpe","минимален BPE за учење"],
 ["How to generate text (Hugging Face blog)","https://huggingface.co/blog/how-to-generate","методи на декодирање"]
 ],
-vid:[["Let's build the GPT Tokenizer (Karpathy)","https://www.youtube.com/watch?v=zduSFxRajkE"],["Large Language Models explained briefly (3Blue1Brown)","https://www.youtube.com/watch?v=LPZh9BOjkQs"]],
+vid:[["Anthropic Researcher Explains How LLMs Are Built and Trained (Matthew Berman и Jeremy Berman, 2026): од 24:53 до 35:27: јазичен модел како веројатност за следниот токен","https://www.youtube.com/watch?v=Sjdvu4nHfDk&t=1493s"],["Let's build the GPT Tokenizer (Karpathy)","https://www.youtube.com/watch?v=zduSFxRajkE"],["Large Language Models explained briefly (3Blue1Brown)","https://www.youtube.com/watch?v=LPZh9BOjkQs"]],
 q:[
 ["Што е предноста на byte-level BPE?","Нема непознат знак, секој текст се кодира",["Секогаш дава помалку токени за македонски","Нема потреба од речник","Работи без тренинг"],"Почнува од 256 бајти."],
 ["Fertility на македонски кај даден модел е 3,5, а на англиски 1,3. Што следи?","Македонскиот текст го полни контекстот околу 2,7 пати побрзо",["Моделот е подобар на македонски","Нема разлика за тренинг","Треба поголем learning rate"],"Повеќе токени по збор значи повеќе пресметка и пократок ефективен контекст."],
