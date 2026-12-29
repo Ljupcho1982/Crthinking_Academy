@@ -149,40 +149,92 @@ q:[
 },
 
 {
-n:14, lvl:"Систем и истражување", hours:12, title:"Инференција и сервирање, вклучително повеќе LoRA адаптери",
-goal:"Да знаеш зошто генерирањето е бавно, како се забрзува, и како се сервираат база и многу адаптери.",
-was:"Ново. Го затвора кругот од тренинг до употреба (Ollama, vLLM).",
+n:14, lvl:"Систем и истражување", hours:18, title:"Инференција и сервирање: од KV cache до сервер со повеќе LoRA адаптери",
+goal:"Да можеш да пресметаш колку брзо и со колку меморија ќе работи модел, да ги знаеш техниките што го забрзуваат генерирањето, и да избереш и измериш вистински начин на сервирање за твојот хардвер.",
+was:"Ново. Го затвора кругот од тренинг до употреба (Ollama, llama.cpp, vLLM, SGLang).",
 lessons:[
-{t:"Prefill и decode, и зошто decode е ограничен од меморијата",
-h:`<p><b>Prefill</b>: целиот prompt се обработува паралелно, ограничено од пресметка. <b>Decode</b>: токен по токен, за секој токен се читаат сите тежини и KV cache, ограничено од меморискиот пропусен опсег. Груба граница за еден корисник: токени во секунда ≈ пропусен опсег / големина на тежините. На картичка со 300 GB/s и модел од 4 GB тоа е околу 75 токени во секунда.</p>
-<p>Метрики: <b>TTFT</b> (time to first token), <b>TPOT</b> или ITL (време по токен), <b>throughput</b> (токени во секунда вкупно за сите корисници). Batch на повеќе барања го зголемува throughput речиси бесплатно додека не те ограничи пресметката.</p>`},
-{t:"vLLM, PagedAttention, continuous batching, speculative decoding",
-h:`<p><b>PagedAttention</b> (vLLM): KV cache се чува во блокови како виртуелна меморија, без фрагментација, па собираат многу повеќе истовремени барања. <b>Continuous batching</b>: нови барања влегуваат во batch-от веднаш кога некое ќе заврши, наместо да се чека целиот batch. <b>Prefix caching</b>: заеднички system prompt се пресметува еднаш.</p>
-<p><b>Speculative decoding</b>: мал „draft“ модел предлага k токени, големиот ги проверува сите во еден forward. Резултатот е идентичен со распределбата на големиот модел, а брзината е 2 до 3 пати поголема кога draft моделот често погодува. Варијанти: Medusa, EAGLE, multi-token prediction (DeepSeek-V3, Qwen3-Next).</p>
-<p><b>Локално</b>: llama.cpp и Ollama со GGUF, одлично за твојот GPU и за CPU. <b>Сервер</b>: vLLM или SGLang со OpenAI компатибилен API.</p>`},
+{t:"Prefill, decode и roofline: зошто decode е ограничен од меморијата",
+h:`<p><b>Prefill</b>: целиот prompt оди низ моделот во еден forward. Тоа се големи матрични множења, па GPU е ограничен од <b>пресметката</b>. <b>Decode</b>: по еден токен на чекор. За секој нов токен мора да се прочитаат сите тежини и целиот KV cache, а пресметката е мала. Аритметичкиот интензитет (FLOP по прочитан бајт) е околу 1 за batch 1, многу под тоа што GPU може, па decode е ограничен од <b>меморискиот пропусен опсег</b>.</p>
+<p><b>Roofline за decode</b>: време по чекор ≈ max(бајти што се читаат / пропусен опсег, FLOP / брзина на пресметка). За еден корисник: токени/с ≈ пропусен опсег / големина на тежините. Пример: модел од 4B во bf16 (8 GB) на картичка со 256 GB/s дава до околу 32 токени/с, во Q4 (околу 0,56 бајти по тежина) до околу 114. Квантизацијата за decode е пред сè заштеда на <b>пропусен опсег</b>, не само на меморија.</p>
+<p><b>Batch</b>: тежините се читаат еднаш за целиот batch, па throughput расте речиси бесплатно. Но секое барање го носи својот KV cache, и на голем batch и долг контекст KV cache станува поголем од тежините. Тоа е причината зошто сервирањето е игра на управување со KV cache.</p>
+<p>Метрики: <b>TTFT</b> (време до првиот токен, главно prefill и чекање во редица), <b>TPOT</b> или ITL (време по излезен токен), вкупно време = TTFT + TPOT × (токени − 1), <b>throughput</b> (токени/с за сите корисници) и <b>goodput</b> (барања во секунда што ги исполнуваат целите за TTFT и TPOT). Секогаш гледај p50 и p95, не само просек.</p>`},
+{t:"KV cache: формула, GQA, MLA и квантизиран cache",
+h:`<p>Големина по токен = 2 (K и V) × слоеви × KV глави × head_dim × бајти. За <b>Qwen3-4B</b> (36 слоја, 32 query глави, 8 KV глави, head_dim 128, според config.json): 2 × 36 × 8 × 128 × 2 бајти = <b>144 KiB по токен</b> во bf16. Контекст од 32.768 токени е 4,5 GiB само за cache, повеќе од половина од тежините на 4B модел во bf16.</p>
+<p><b>MQA</b> (една KV глава) и <b>GQA</b> (група query глави делат KV глава) го намалуваат cache-от: со 32 глави наместо 8, истиот модел би имал 576 KiB по токен. <b>MLA</b> (DeepSeek-V2 и V3) го компресира K и V во мал латентен вектор. <b>Sliding window</b> (дел од слоевите гледаат само последните N токени) го ограничува растот кај долг контекст.</p>
+<p><b>Квантизиран KV cache</b> (fp8 или int4 и int8) ја преполовува или четвртини меморијата. Во Transformers: <code>cache_implementation="quantized"</code>, во vLLM: <code>--kv-cache-dtype fp8</code>. Цена: мал пад на квалитет кај многу долг контекст, и понекогаш побавно кај краток контекст.</p>
+<p><b>Static cache</b> (однапред алоциран) овозможува <code>torch.compile</code> и CUDA graphs. <b>Prefix caching</b>: заеднички почеток (system prompt, документ, претходни пораки) се пресметува еднаш и се користи повторно.</p>`},
+{t:"Batching и распоредување: continuous batching, PagedAttention, chunked prefill",
+h:`<p><b>Static batching</b>: batch почнува и завршува заедно, па кратките барања чекаат најдолгото и местата стојат празни. <b>Continuous batching</b> (Orca, iteration-level scheduling): по секој чекор завршените барања излегуваат, а нови влегуваат. Во симулацијата во кодот искористеноста оди од околу 60% на над 90%.</p>
+<p><b>PagedAttention</b> (vLLM): KV cache во блокови од фиксна големина, како страници во виртуелна меморија. Нема фрагментација и резервирање за максимална должина, па собира многу повеќе истовремени барања, а блоковите со заеднички префикс се делат. <b>RadixAttention</b> (SGLang): префиксите се чуваат во radix дрво и автоматски се користат повторно меѓу барања.</p>
+<p><b>Chunked prefill</b>: долг prompt се сече на делови и се меша со decode чекори, за едно долго барање да не го замрзне генерирањето на другите. <b>Disaggregated serving</b> (DistServe): prefill и decode на посебни GPU, бидејќи едното е ограничено од пресметка, а другото од меморија, па се оптимизираат одделно.</p>
+<p>Компромис: поголем batch значи поголем throughput, но подолг TPOT за секој корисник. Затоа серверите имаат ограничување на бројот на истовремени барања и на токени по чекор.</p>`},
+{t:"Attention кернели: FlashAttention при инференција",
+h:`<p>Наивната attention ја запишува целата матрица T × T во меморијата на GPU. <b>FlashAttention</b> ја пресметува во плочки што стојат во брзата SRAM меморија, со online softmax, па никогаш не ја материјализира матрицата. Резултатот е точен (не е апроксимација), а меморијата е линеарна по должината. FlashAttention-2 ја подобрува паралелизацијата, FlashAttention-3 ги користи асинхронијата и FP8 на Hopper GPU.</p>
+<p>Кај <b>decode</b> query е еден токен, па паралелизмот е мал. Затоа кернелите за decode го делат KV cache по должина на повеќе блокови и ги спојуваат резултатите (идејата на Flash-Decoding). vLLM, SGLang и llama.cpp имаат свои кернели за ова, вклучително за блоковскиот (paged) cache.</p>
+<p>Во PyTorch, <code>torch.nn.functional.scaled_dot_product_attention</code> сам бира најбрз backend, а во Transformers <code>attn_implementation="sdpa"</code> или <code>"flash_attention_2"</code>.</p>`},
+{t:"Семплирање и структуриран излез",
+h:`<p><b>Greedy</b> (temperature 0) го зема најверојатниот токен. <b>Temperature</b> ги дели logits пред softmax: под 1 е поконзервативно, над 1 поразновидно. <b>Top-k</b> ги задржува k најверојатни. <b>Top-p</b> (nucleus) го задржува најмалиот сет со збирна веројатност p. <b>Min-p</b> задржува токени со веројатност барем min_p × најголемата, па се прилагодува на тоа колку моделот е сигурен, и останува кохерентен и на повисока temperature.</p>
+<p><b>Repetition, presence и frequency penalty</b> ги намалуваат logits на веќе видени токени. <b>Beam search</b> ретко се користи за разговор (досадни и повторливи одговори), но има место во превод и кратки структурирани задачи.</p>
+<p><b>Структуриран излез</b>: на секој чекор се маскираат токените што би го прекршиле JSON schema или граматиката, па излезот е секогаш валиден JSON. vLLM и SGLang имаат structured outputs, llama.cpp има GBNF граматики. За твојот класификатор на настани ова значи нула грешки во форматот.</p>
+<p><b>Детерминизам</b>: ни temperature 0 не гарантира ист излез на сервер. Главната причина е што големината на batch-от се менува со оптоварувањето, а тоа го менува редоследот на собирање во кернелите (Thinking Machines, 2025). За евалуација користи фиксен batch или batch-invariant режим.</p>`},
+{t:"Speculative decoding во длабочина",
+h:`<p>Мал draft модел q предлага k токени, големиот модел p ги проверува сите во <b>еден</b> forward. Токен x се прифаќа со веројатност min(1, p(x)/q(x)). Ако се одбие, се семплира од остатокот max(0, p − q), нормализиран, и проверката запира. Математички, излезот е <b>точно</b> распределен по p. Во кодот ова се проверува со 200.000 семплирања.</p>
+<p>Стапката на прифаќање е α = Σ min(p, q). Очекуван број токени по чекор на големиот модел е (1 − α^(k+1)) / (1 − α). Со α = 0,8 и k = 4 тоа е околу 3,4 токени по чекор. Ова помага кога decode е ограничен од меморијата (мал batch). Кај голем batch GPU е веќе зафатен, па забрзувањето исчезнува или станува загуба.</p>
+<p>Варијанти без посебен модел: <b>n-gram или prompt lookup</b> (предлози од текстот во prompt-от, одлично за сумаризација и изменување код), <b>Medusa</b> (дополнителни глави на истиот модел), <b>EAGLE</b> (мал модел врз скриените состојби на големиот) и <b>MTP</b> (multi-token prediction учен во pretraining, DeepSeek-V3). Draft моделот мора да има ист токенизатор.</p>`},
+{t:"Квантизирана инференција, мотори и што собира на 6 до 8 GB",
+h:`<p><b>Weight-only int4</b> (AWQ, GPTQ): тежините во 4 бита, пресметката во fp16 или bf16. Најдобро за мал batch, каде што decode е ограничен од меморијата. <b>GGUF</b> во llama.cpp и Ollama: k-quants како Q4_K_M, Q5_K_M, Q6_K и Q8_0, и i-quants (IQ4_XS и пониско). Q4_K_M е честиот компромис. <b>FP8 W8A8</b> (и тежини и активации во 8 бита) бара нови GPU (Ada, Hopper и понови) и е стандард за сервери. Секогаш евалуирај ја <b>твојата</b> задача по квантизација, не само општите бенчмарци.</p>
+<p><b>Мотори</b>: <b>llama.cpp и Ollama</b> за локално, на CPU и GPU, со делумно пренесување слоеви на GPU (offload) кога моделот не собира. <b>vLLM</b> и <b>SGLang</b> за сервер со многу корисници, continuous batching, prefix caching, structured outputs и повеќе LoRA адаптери, со OpenAI компатибилен API. <b>TGI</b> на Hugging Face е во maintenance режим и самите препорачуваат vLLM, SGLang и llama.cpp.</p>
+<p><b>Буџет за 6 до 8 GB VRAM</b>: тежини + KV cache + околу 0,5 до 1 GB за CUDA контекст и привремени бафери. Qwen3-4B во Q4_K_M е околу 2,5 GB тежини, па со 8.192 токени контекст (околу 1,1 GiB cache во bf16) удобно собира. 7B до 8B во Q4 е околу 4,5 до 5 GB, собира на 8 GB со скромен контекст или со fp8 cache. 14B не собира без offload на CPU, а тогаш брзината паѓа на брзината на RAM меморијата.</p>`},
 {t:"Сервирање повеќе LoRA адаптери",
 h:`<p>Предноста на LoRA во продукција: една база во меморија, стотици адаптери. vLLM: <code>vllm serve &lt;база&gt; --enable-lora --lora-modules name=path</code>, а клиентот го бира адаптерот со <code>model</code> полето. S-LoRA и Punica користат посебни кернели за batch со различни адаптери во истиот batch.</p>
 <p>Компромиси: споен адаптер е најбрз за еден корисник (нула доцнење), неспоени адаптери дозволуваат многу задачи. Квантизирана база со LoRA адаптер во bf16 е честа комбинација. Во Ollama адаптерот се додава со ADAPTER во Modelfile.</p>
-<p>Ова ти е практично: класификаторот на настани, METAR моделот и асистентот за NOTAM може да бидат три адаптери на една база на еден сервер.</p>`}
+<p>Мерење: истиот load test (1, 4, 16, 32 истовремени барања) за споени модели и за база со адаптери. Гледај TTFT и TPOT на p95, не само просек.</p>`}
 ],
-code:{t:"Мерење TTFT и tokens/s, assisted generation (speculative) и клиент за vLLM со повеќе адаптери", file:"m14.py"},
+code:{t:"Лабораторија за инференција (roofline, KV cache, декодер со и без cache, семплирање, speculative decoding, batching), мерење TTFT и TPOT на вистински модел, и клиент за vLLM со повеќе адаптери", file:"m14.py"},
 ex:[
-["основно","Измери TTFT и токени во секунда за Qwen3-0.6B и 4B на твојот GPU, со и без KV cache, за prompt од 100 и 2.000 токени."],
-["напредно","Assisted generation: Qwen3-0.6B како draft за Qwen3-4B. Измери забрзување и стапка на прифатени токени."],
-["напредно","Сервирај база + 2 адаптери со vLLM (на Kaggle) или со llama.cpp локално и повикај ги со OpenAI клиент."],
-["експертско","Load test: 1, 4, 16 и 32 истовремени барања. Нацртај throughput и p95 латентност."]
+["основно","Пресметај го KV cache по токен за Qwen3-0.6B, Qwen3-8B и еден модел по твој избор, од нивните config.json. Колку контекст собира на твојот GPU покрај тежините во Q4?"],
+["основно","Пушти го <code>m14.py lab</code>. Смени го пропусниот опсег на тој на твојата картичка и објасни зошто batch 128 не е 128 пати побрз од batch 1."],
+["напредно","Измери TTFT и TPOT за Qwen3-0.6B и 4B на твојот GPU, за prompt од 100 и 2.000 токени. Спореди го TPOT со roofline проценката."],
+["напредно","Assisted generation: Qwen3-0.6B како draft за Qwen3-4B. Измери забрзување и проценета стапка на прифаќање, на код, на сумаризација и на слободен текст."],
+["напредно","Ист модел во llama.cpp или Ollama во Q4_K_M, Q5_K_M и Q8_0: токени/с, VRAM и точност на 50 твои примери од проектот 3."],
+["експертско","Load test на vLLM на Kaggle: 1, 4, 16 и 32 истовремени барања, со и без prefix caching, и со и без fp8 KV cache. Нацртај throughput и p95 TTFT и TPOT."]
 ],
-proj:{t:"Проект G: сервер со три адаптери", goal:"Една база, три твои адаптери, мерена брзина.", steps:["Адаптери: класификатор (проект 3), METAR (проект 4), и трет по избор","vLLM на Kaggle или llama.cpp/Ollama локално","Клиент што праќа барање до вистинскиот адаптер според задачата","Мерења: TTFT, TPOT, throughput при 1 до 16 корисници","Споредба: споени модели наспроти база + адаптери"], deliver:"Скрипти, табела, кратко упатство.", check:"Можеш да објасниш зошто decode е ограничен од меморијата и колку токени во секунда да очекуваш."},
+proj:{t:"Проект G: сервер за инференција со три адаптери и мерење",
+goal:"Една база, три твои адаптери, мерена брзина и меморија, и одлука за моторот.",
+steps:["Пресметка однапред: roofline за твојот GPU и KV cache за избраниот контекст. Запиши ги очекуваните броеви.","Адаптери: класификатор (проект 3), METAR (проект 4), и трет по избор","Локално: llama.cpp или Ollama со GGUF Q4_K_M и Q8_0, споредба на брзина и точност","Сервер: vLLM на Kaggle со --enable-lora и structured outputs за JSON","Load test: TTFT, TPOT, throughput и p95 при 1 до 32 корисници, со и без prefix caching","Speculative decoding на мал batch: забрзување и кога престанува да помага","Споредба: споени модели наспроти база + адаптери, и пресметаните наспроти измерените броеви"],
+deliver:"Скрипти, табела, графикони и упатство од една страница: кој мотор, кој формат и колку корисници за твојот хардвер.",
+check:"Можеш однапред да кажеш колку токени во секунда и колку контекст да очекуваш на даден GPU, и мерењата се во рамки од 30% од проценката."},
 read:[
+["FlashAttention","https://arxiv.org/abs/2205.14135","точна attention во плочки, IO-aware"],
+["FlashAttention-2","https://arxiv.org/abs/2307.08691","подобра паралелизација"],
+["FlashAttention-3","https://arxiv.org/abs/2407.08608","асинхронија и FP8 на Hopper"],
+["Fast Transformer Decoding: One Write-Head is All You Need (MQA)","https://arxiv.org/abs/1911.02150","зошто помалку KV глави забрзува decode"],
+["GQA","https://arxiv.org/abs/2305.13245","групи query глави делат KV"],
+["Orca (OSDI 2022)","https://www.usenix.org/conference/osdi22/presentation/yu","continuous batching, iteration-level scheduling"],
 ["PagedAttention (vLLM)","https://arxiv.org/abs/2309.06180","KV cache како виртуелна меморија"],
-["Speculative Decoding","https://arxiv.org/abs/2211.17192","draft и проверка"],
+["SGLang","https://arxiv.org/abs/2312.07104","RadixAttention и структурирани програми"],
+["DistServe","https://arxiv.org/abs/2401.09670","посебни GPU за prefill и decode, goodput"],
+["Speculative Decoding","https://arxiv.org/abs/2211.17192","draft и проверка, доказ за иста распределба"],
+["Medusa","https://arxiv.org/abs/2401.10774","повеќе глави за декодирање"],
+["EAGLE","https://arxiv.org/abs/2401.15077","draft врз скриените состојби"],
+["Min-p Sampling","https://arxiv.org/abs/2407.01082","семплирање што се прилагодува на сигурноста"],
+["AWQ","https://arxiv.org/abs/2306.00978","activation-aware int4"],
+["GPTQ","https://arxiv.org/abs/2210.17323","квантизација со информација од втор ред"],
 ["S-LoRA","https://arxiv.org/abs/2311.03285","илјадници адаптери истовремено"],
+["Defeating Nondeterminism in LLM Inference (Thinking Machines)","https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/","зошто temperature 0 не е секогаш ист излез"],
+["Continuous batching from first principles (Hugging Face)","https://huggingface.co/blog/continuous_batching","чекор по чекор, со код"],
+["Optimizing inference (Transformers)","https://huggingface.co/docs/transformers/main/en/llm_optims","static cache, torch.compile, speculative, SDPA"],
+["Cache strategies (Transformers)","https://huggingface.co/docs/transformers/main/en/kv_cache","static, offloaded и квантизиран cache, prefix caching"],
+["vLLM: Speculative Decoding","https://docs.vllm.ai/en/latest/features/speculative_decoding/","EAGLE, MTP, n-gram, draft модел"],
+["vLLM: Quantization","https://docs.vllm.ai/en/latest/features/quantization/","AWQ, GPTQ, FP8, квантизиран KV cache"],
 ["vLLM: LoRA Adapters","https://docs.vllm.ai/en/latest/features/lora.html","--enable-lora и --lora-modules"],
+["SGLang документација","https://docs.sglang.io/","сервер, RadixAttention, structured outputs"],
 ["llama.cpp","https://github.com/ggml-org/llama.cpp","локална инференција"],
+["llama.cpp: quantize","https://github.com/ggml-org/llama.cpp/blob/master/tools/quantize/README.md","Q4_K_M, Q5_K_M, Q8_0, i-quants"],
 ["Ollama документација","https://docs.ollama.com/","Modelfile и ADAPTER"],
 ["How to generate text (Hugging Face blog)","https://huggingface.co/blog/how-to-generate","декодирање"]
 ],
-vid:[["The KV Cache: Memory Usage in Transformers","https://www.youtube.com/watch?v=80bIUggRJf4"],["Flash Attention derived and coded with Triton (Umar Jamil)","https://www.youtube.com/watch?v=zy8ChVd_oTM"]],
+vid:[["Fast LLM Serving with vLLM and PagedAttention (Anyscale)","https://www.youtube.com/watch?v=5ZlavKF_98U"],["LLaMA explained: KV-Cache, Rotary Positional Embedding, RMS Norm, Grouped Query Attention, SwiGLU (Umar Jamil)","https://www.youtube.com/watch?v=Mn_9W1nCFLo"],["The KV Cache: Memory Usage in Transformers","https://www.youtube.com/watch?v=80bIUggRJf4"],["Flash Attention derived and coded with Triton (Umar Jamil)","https://www.youtube.com/watch?v=zy8ChVd_oTM"]],
 q:[
 ["Зошто decode е ограничен од меморијата?","За секој токен се читаат сите тежини и KV cache, а пресметката е мала",["Затоа што prompt е долг","Затоа што токенизаторот е бавен","Затоа што GPU е премал"],"Мал аритметички интензитет."],
 ["Картичка 300 GB/s, модел 4 GB. Груба граница за еден корисник?","Околу 75 токени во секунда",["Околу 3.000","Околу 1","Околу 0,75"],"300 / 4."],
@@ -191,8 +243,13 @@ q:[
 ["Дали speculative decoding ја менува распределбата на излезот?","Не, проверката гарантира иста распределба како големиот модел",["Да, секогаш","Само кај greedy","Само кај MoE"],"Само брзината се менува."],
 ["Како vLLM избира адаптер за барање?","Според полето model во барањето, по името од --lora-modules",["Случајно","Според јазикот","Секогаш го првиот"],"OpenAI компатибилен API."],
 ["Што е TTFT?","Време до првиот токен",["Токени по епоха","Тренинг време","Вкупно токени"],"Зависи главно од prefill."],
-["Кога е подобар споен адаптер?","Кога има една задача и сакаш најмало доцнење",["Кога има 100 задачи","Секогаш","Никогаш"],"Неспоени за многу задачи."]
+["Кога е подобар споен адаптер?","Кога има една задача и сакаш најмало доцнење",["Кога има 100 задачи","Секогаш","Никогаш"],"Неспоени за многу задачи."],
+["Колку е KV cache по токен за Qwen3-4B во bf16 (36 слоја, 8 KV глави, head_dim 128)?","144 KiB",["36 KiB","1,2 MiB","8 GB"],"2 × 36 × 8 × 128 × 2 бајти."],
+["Зошто GQA го забрзува decode?","Помалку KV глави значат помал KV cache што се чита на секој чекор",["Има помалку параметри во MLP","Го скратува prompt-от","Ја зголемува temperature"],"Decode е ограничен од меморијата."],
+["Draft модел со стапка на прифаќање 0,8 и k = 4. Колку токени во просек по чекор на големиот модел?","Околу 3,4",["Точно 4","Околу 0,8","Околу 1"],"(1 − 0,8^5) / (1 − 0,8)."],
+["Што прави min-p семплирањето?","Ги задржува токените со веројатност барем min_p пати најголемата",["Ги задржува само k токени","Секогаш го бира најмалку веројатниот","Ја поставува temperature на 0"],"Се прилагодува на сигурноста на моделот."]
 ]
+
 },
 
 {
